@@ -11,6 +11,7 @@ import pandas as pd
 import time
 
 from .base import BaseCollector
+from ..config import RAW_DATA_DIR
 
 
 logger = logging.getLogger(__name__)
@@ -276,7 +277,7 @@ class BoardsDailyCollector(BaseCollector):
             return None
 
     def _daily_path(self, ts_code: str) -> Path:
-        return Path("data/raw/boards_daily/sw_daily") / f"{ts_code}.parquet"
+        return RAW_DATA_DIR / "boards_daily" / "sw_daily" / f"{ts_code}.parquet"
 
     def _iter_windows(self, start: str, end: str, window_days: int) -> Iterable[tuple[str, str]]:
         start_dt = datetime.strptime(start, "%Y%m%d")

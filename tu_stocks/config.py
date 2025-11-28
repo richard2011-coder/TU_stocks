@@ -7,6 +7,12 @@ from pathlib import Path
 from typing import Dict, Tuple
 
 
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+DATA_ROOT = PROJECT_ROOT / "data"
+RAW_DATA_DIR = DATA_ROOT / "raw"
+CSV_DATA_DIR = DATA_ROOT / "csv"
+
+
 @dataclass(slots=True)
 class RateLimit:
     calls: int
@@ -25,6 +31,10 @@ class StorageConfig:
     csv_path: Path
 
 
+def _default_storage_paths() -> StorageConfig:
+    return StorageConfig(raw_path=RAW_DATA_DIR, csv_path=CSV_DATA_DIR)
+
+
 @dataclass(slots=True)
 class ModuleConfig:
     enabled: bool = True
@@ -37,10 +47,7 @@ class Config:
     rate_limit: RateLimit
     api_limits: Dict[str, RateLimit] = field(default_factory=dict)
     storage: StorageConfig = field(
-        default_factory=lambda: StorageConfig(
-            raw_path=Path("data/raw"),
-            csv_path=Path("data/csv"),
-        )
+        default_factory=_default_storage_paths
     )
     default_modules: Tuple[str, ...] = (
         "stocks_list",
@@ -86,6 +93,16 @@ DEFAULT_CONFIG = Config(
             initial_delay=0.2,
             max_backoff=4.0,
         ),
+        "daily": RateLimit(
+            calls=500,
+            period_seconds=60,
+            min_interval=0.0,
+            cooldown_seconds=5,
+            retry_attempts=5,
+            backoff_factor=1.5,
+            initial_delay=0.2,
+            max_backoff=4.0,
+        ),
         "news": RateLimit(
             calls=400,
             period_seconds=60,
@@ -97,7 +114,7 @@ DEFAULT_CONFIG = Config(
             max_backoff=8.0,
         )
     },
-    storage=StorageConfig(raw_path=Path("data/raw"), csv_path=Path("data/csv")),
+    storage=_default_storage_paths(),
     modules={
         "stock_news": ModuleConfig(
             params={

@@ -12,7 +12,7 @@ import pandas as pd
 from .clients import TuShareClient
 from .collectors.boards import BoardsCollector, BoardsDailyCollector
 from .collectors.news import MacroNewsCollector, StockNewsCollector
-from .collectors.stocks import DailyBasicCollector, StockBasicCollector
+from .collectors.stocks import DailyBasicCollector, DailyBasicV2Collector, StockBasicCollector
 from .collectors.support import SupportCollector
 from .config import Config, get_module_config
 from .storage import DataStorage
@@ -24,6 +24,7 @@ logger = logging.getLogger(__name__)
 PRIMARY_KEYS: Dict[str, Dict[str, Iterable[str]]] = {
     "stocks_list": {"stock_basic": ("ts_code",)},
     "stocks_daily_basic": {"daily_basic": ("ts_code", "trade_date")},
+    "stocks_daily_basic_v2": {"daily": ("ts_code", "trade_date")},
     "stock_news": {"news": ("pub_time", "title")},
     "macro_news": {"macro_news": ("pub_time", "title")},
     "boards": {
@@ -43,6 +44,7 @@ PRIMARY_KEYS: Dict[str, Dict[str, Iterable[str]]] = {
 SORT_KEYS: Dict[str, Dict[str, Iterable[str]]] = {
     "stocks_list": {"stock_basic": ("ts_code",)},
     "stocks_daily_basic": {"daily_basic": ("trade_date", "ts_code")},
+    "stocks_daily_basic_v2": {"daily": ("trade_date", "ts_code")},
     "stock_news": {"news": ("pub_time",)},
     "macro_news": {"macro_news": ("pub_time",)},
     "boards": {
@@ -57,6 +59,7 @@ SORT_KEYS: Dict[str, Dict[str, Iterable[str]]] = {
 
 PARTITION_KEYS: Dict[str, Dict[str, Iterable[str]]] = {
     "stocks_daily_basic": {"daily_basic": ("ts_code",)},
+    "stocks_daily_basic_v2": {"daily": ("ts_code",)},
     "boards_daily": {"sw_daily": ("ts_code",)},
 }
 
@@ -64,6 +67,7 @@ PARTITION_KEYS: Dict[str, Dict[str, Iterable[str]]] = {
 COLLECTOR_REGISTRY = {
     "stocks_list": StockBasicCollector,
     "stocks_daily_basic": DailyBasicCollector,
+    "stocks_daily_basic_v2": DailyBasicV2Collector,
     "stock_news": StockNewsCollector,
     "macro_news": MacroNewsCollector,
     "boards": BoardsCollector,
@@ -105,7 +109,11 @@ class DataPipeline:
         logger.info("Pipeline starting for modules: %s", modules)
         results: Dict[str, PipelineResult] = {}
 
-        serial_modules = [m for m in ("stocks_list", "stocks_daily_basic") if m in modules]
+        serial_modules = [
+            m
+            for m in ("stocks_list", "stocks_daily_basic", "stocks_daily_basic_v2")
+            if m in modules
+        ]
         for serial in serial_modules:
             result = self._run_single(serial, incremental)
             results[result.module] = result

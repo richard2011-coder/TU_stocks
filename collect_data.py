@@ -16,6 +16,7 @@ from tu_stocks.pipeline import DataPipeline
 MODULE_CHOICES: Sequence[Tuple[str, str]] = (
     ("stocks_list", "股票基础信息"),
     ("stocks_daily_basic", "股票日度指标"),
+    ("stocks_daily_basic_v2", "股票日线行情（未复权）"),
     ("stock_news", "个股新闻与快讯"),
     ("macro_news", "宏观新闻"),
     ("boards", "行业与概念板块"),
