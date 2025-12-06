@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Dict, List, Sequence
+from typing import Dict, List, Optional, Sequence
 
 import pandas as pd
 
@@ -35,6 +35,48 @@ class StockCollectorBase(BaseCollector):
             if value:
                 params[key] = str(value)
         return params
+
+    def _daily_query_mode(self) -> str:
+        raw = self.incremental.get("daily_query_mode")
+        if raw is None:
+            return "stock"
+        if isinstance(raw, str):
+            candidate = raw.strip().lower()
+        else:
+            candidate = str(raw).strip().lower()
+        if candidate not in {"stock", "date"}:
+            logger.warning("Unsupported daily_query_mode %r, fallback to 'stock'", raw)
+            return "stock"
+        return candidate
+
+    def _resolve_query_limit(self) -> Optional[int]:
+        value = self.incremental.get("daily_query_limit") or self.incremental.get("limit")
+        if value is None:
+            return None
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            logger.warning("Invalid limit value %r, ignoring", value)
+            return None
+
+    def _trade_dates_from_params(self, params: Dict[str, str]) -> List[str]:
+        trade_date = params.get("trade_date")
+        if trade_date:
+            return [trade_date]
+
+        start = params.get("start_date")
+        end = params.get("end_date") or start
+        if not start:
+            logger.warning("Daily query mode 'date' requires trade_date or start_date/end_date")
+            return []
+
+        try:
+            date_range = pd.date_range(start=start, end=end, freq="D")
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Failed to build date range %s-%s: %s", start, end, exc)
+            return []
+
+        return date_range.strftime("%Y%m%d").tolist()
 
     def _load_stock_list(self) -> List[str]:
         stored = RAW_DATA_DIR / "stocks_list" / "stock_basic_all.parquet"
@@ -89,9 +131,13 @@ class DailyBasicCollector(StockCollectorBase):
     )
     def collect(self) -> Dict[str, pd.DataFrame]:
         self.log_start()
-        codes = self._load_stock_list()
         params = self._date_params()
-        daily_basic = self._fetch_daily_basic(codes, params)
+        mode = self._daily_query_mode()
+        if mode == "date":
+            daily_basic = self._fetch_daily_basic_by_date(params)
+        else:
+            codes = self._load_stock_list()
+            daily_basic = self._fetch_daily_basic(codes, params)
         self.log_end(["daily_basic"])
         return {"daily_basic": daily_basic}
 
@@ -136,6 +182,45 @@ class DailyBasicCollector(StockCollectorBase):
             return pd.concat(frames, ignore_index=True)
         return pd.DataFrame(columns=self._DAILY_BASIC_FIELDS.split(","))
 
+    def _fetch_daily_basic_by_date(self, params: Dict[str, str]) -> pd.DataFrame:
+        trade_dates = self._trade_dates_from_params(params)
+        if not trade_dates:
+            return pd.DataFrame(columns=self._DAILY_BASIC_FIELDS.split(","))
+
+        frames: List[pd.DataFrame] = []
+        total = len(trade_dates)
+        limit = self._resolve_query_limit()
+
+        for index, trade_date in enumerate(trade_dates, start=1):
+            suffix = None
+            api_kwargs: Dict[str, object] = {
+                "trade_date": trade_date,
+                "fields": self._DAILY_BASIC_FIELDS,
+            }
+            if limit is not None:
+                api_kwargs["limit"] = limit
+
+            try:
+                df = self.client.call("daily_basic", **api_kwargs)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("daily_basic request failed for trade_date %s: %s", trade_date, exc)
+                suffix = f" -> 异常({exc})"
+                df = None
+            else:
+                if df is not None and not df.empty:
+                    frames.append(df)
+                    suffix = " -> ok"
+                else:
+                    suffix = " -> empty"
+
+            self._render_progress("daily_basic", index, total, [trade_date], suffix=suffix)
+
+        self._render_progress("daily_basic", total, total, (), done=True)
+
+        if frames:
+            return pd.concat(frames, ignore_index=True)
+        return pd.DataFrame(columns=self._DAILY_BASIC_FIELDS.split(","))
+
 
 class DailyBasicV2Collector(StockCollectorBase):
     """逐个股票采集 daily 行情（未复权日线）。"""
@@ -148,9 +233,13 @@ class DailyBasicV2Collector(StockCollectorBase):
 
     def collect(self) -> Dict[str, pd.DataFrame]:
         self.log_start()
-        codes = self._load_stock_list()
         params = self._date_params()
-        daily = self._fetch_daily_quotes(codes, params)
+        mode = self._daily_query_mode()
+        if mode == "date":
+            daily = self._fetch_daily_quotes_by_date(params)
+        else:
+            codes = self._load_stock_list()
+            daily = self._fetch_daily_quotes(codes, params)
         self.log_end(["daily"])
         return {"daily": daily}
 
@@ -188,6 +277,45 @@ class DailyBasicV2Collector(StockCollectorBase):
                     suffix = " -> empty"
 
             self._render_progress("daily", index, total, [code], suffix=suffix)
+
+        self._render_progress("daily", total, total, (), done=True)
+
+        if frames:
+            return pd.concat(frames, ignore_index=True)
+        return pd.DataFrame(columns=self._DAILY_FIELDS.split(","))
+
+    def _fetch_daily_quotes_by_date(self, params: Dict[str, str]) -> pd.DataFrame:
+        trade_dates = self._trade_dates_from_params(params)
+        if not trade_dates:
+            return pd.DataFrame(columns=self._DAILY_FIELDS.split(","))
+
+        frames: List[pd.DataFrame] = []
+        total = len(trade_dates)
+        limit = self._resolve_query_limit()
+
+        for index, trade_date in enumerate(trade_dates, start=1):
+            suffix = None
+            api_kwargs: Dict[str, object] = {
+                "trade_date": trade_date,
+                "fields": self._DAILY_FIELDS,
+            }
+            if limit is not None:
+                api_kwargs["limit"] = limit
+
+            try:
+                df = self.client.call("daily", **api_kwargs)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("daily request failed for trade_date %s: %s", trade_date, exc)
+                suffix = f" -> 异常({exc})"
+                df = None
+            else:
+                if df is not None and not df.empty:
+                    frames.append(df)
+                    suffix = " -> ok"
+                else:
+                    suffix = " -> empty"
+
+            self._render_progress("daily", index, total, [trade_date], suffix=suffix)
 
         self._render_progress("daily", total, total, (), done=True)
 

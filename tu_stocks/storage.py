@@ -45,6 +45,8 @@ class DataStorage:
                     table,
                 )
                 return
+            total_rows = 0
+            partition_count = 0
             for keys, group in df.groupby(list(partition_by), dropna=False):
                 if group.empty:
                     continue
@@ -52,7 +54,7 @@ class DataStorage:
                 file_stem = self._compose_file_stem(key_tuple)
                 raw_dir = self.raw_path / module / table
                 csv_dir = self.csv_path / module / table
-                self._store_dataframe(
+                rows = self._store_dataframe(
                     raw_dir,
                     csv_dir,
                     file_stem,
@@ -60,12 +62,23 @@ class DataStorage:
                     primary_keys=primary_keys,
                     sort_by=sort_by,
                 )
+                if rows is not None:
+                    total_rows += rows
+                    partition_count += 1
+            if partition_count:
+                logger.info(
+                    "Stored %s/%s with %d partitions (%d rows)",
+                    module,
+                    table,
+                    partition_count,
+                    total_rows,
+                )
             return
 
         raw_dir = self.raw_path / module
         csv_dir = self.csv_path / module
         file_stem = f"{table}_all"
-        self._store_dataframe(
+        rows = self._store_dataframe(
             raw_dir,
             csv_dir,
             file_stem,
@@ -73,6 +86,8 @@ class DataStorage:
             primary_keys=primary_keys,
             sort_by=sort_by,
         )
+        if rows is not None:
+            logger.info("Stored %s/%s (%d rows)", module, table, rows)
 
     def _store_dataframe(
         self,
@@ -83,7 +98,7 @@ class DataStorage:
         *,
         primary_keys: Optional[Iterable[str]],
         sort_by: Optional[Iterable[str]],
-    ) -> None:
+    ) -> Optional[int]:
         ensure_directory(raw_dir)
         ensure_directory(csv_dir)
 
@@ -108,6 +123,7 @@ class DataStorage:
 
         self._write_parquet(parquet_path, merged)
         self._write_csv(csv_path, merged)
+        return len(merged)
 
     def _merge_existing(
         self,
@@ -139,13 +155,13 @@ class DataStorage:
     def _write_parquet(self, path: Path, df: pd.DataFrame) -> None:
         try:
             df.to_parquet(path, index=False)
-            logger.info("Wrote Parquet %s", path)
+            logger.debug("Wrote Parquet %s", path)
         except ImportError as exc:  # pragma: no cover
             logger.error("pyarrow or fastparquet is required to write parquet: %s", exc)
 
     def _write_csv(self, path: Path, df: pd.DataFrame) -> None:
         df.to_csv(path, index=False)
-        logger.info("Wrote CSV %s", path)
+        logger.debug("Wrote CSV %s", path)
 
     @staticmethod
     def _compose_file_stem(keys: Sequence[object]) -> str:

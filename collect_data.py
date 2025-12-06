@@ -26,6 +26,15 @@ MODULE_CHOICES: Sequence[Tuple[str, str]] = (
 
 DATELESS_MODULES = {"stocks_list", "boards"}
 
+DAILY_QUERY_MODE_CHOICES: Sequence[Tuple[str, str]] = (
+    ("stock", "按公司轮询（逐个 ts_code 调用）"),
+    ("date", "按交易日轮询（单日全市场提取）"),
+)
+
+DEFAULT_DAILY_QUERY_LIMIT = 6000
+
+DAILY_QUERY_TARGET_MODULES = {"stocks_daily_basic", "stocks_daily_basic_v2"}
+
 
 STOCK_NEWS_SOURCE_CODES_SET = set(STOCK_NEWS_SOURCE_CODES)
 STOCK_NEWS_SOURCE_INDEX: Dict[int, str] = {
@@ -102,6 +111,76 @@ def prompt_modules(default: Iterable[str]) -> List[str]:
                 break
         if modules:
             return modules
+
+
+def prompt_daily_query_mode(default: str) -> str:
+    default_code = default or "stock"
+    print("请选择股票日线采集方式（输入编号或代码，直接回车使用默认）:")
+    index_to_code = {}
+    for idx, (code, desc) in enumerate(DAILY_QUERY_MODE_CHOICES, start=1):
+        marker = "*" if code == default_code else " "
+        print(f"  {idx}. [{marker}] {code:<5} - {desc}")
+        index_to_code[str(idx)] = code
+
+    aliases = {
+        "stock": "stock",
+        "s": "stock",
+        "company": "stock",
+        "date": "date",
+        "d": "date",
+        "day": "date",
+        "trade": "date",
+    }
+
+    while True:
+        raw = input("采集方式: ").strip().lower()
+        if not raw:
+            return default_code
+        if raw in index_to_code:
+            return index_to_code[raw]
+        if raw in aliases:
+            return aliases[raw]
+        print("输入无效，请输入编号（1 或 2）或使用 stock/date。")
+
+
+def determine_daily_query_mode(
+    args: argparse.Namespace,
+    modules: Sequence[str],
+    modules_from_cli: bool,
+) -> Optional[str]:
+    if DAILY_QUERY_TARGET_MODULES.isdisjoint(modules):
+        return None
+
+    cli_mode = getattr(args, "daily_query_mode", None)
+    if cli_mode:
+        return cli_mode
+
+    if modules_from_cli:
+        return "stock"
+
+    return prompt_daily_query_mode("stock")
+
+
+def determine_daily_query_limit(
+    args: argparse.Namespace,
+    mode: Optional[str],
+    incremental: Dict[str, object],
+) -> Optional[int]:
+    if mode != "date":
+        return None
+
+    existing = incremental.get("daily_query_limit")
+    if existing is not None:
+        try:
+            return int(existing)
+        except (TypeError, ValueError):
+            incremental.pop("daily_query_limit", None)
+
+    cli_limit = getattr(args, "daily_query_limit", None)
+    if cli_limit is not None:
+        return cli_limit
+
+    return DEFAULT_DAILY_QUERY_LIMIT
 
 
 def prompt_date(label: str, *, allow_empty: bool = False, default: Optional[str] = None) -> Optional[str]:
@@ -242,6 +321,16 @@ def main() -> None:
         "--stock-news-sources",
         help="指定快讯来源，逗号分隔，可用编号或代码，例如 1,3 或 sina,eastmoney，0 表示全部",
     )
+    parser.add_argument(
+        "--daily-query-mode",
+        choices=[choice for choice, _ in DAILY_QUERY_MODE_CHOICES],
+        help="股票日线类数据的采集模式：stock 表示按公司轮询，date 表示按交易日轮询",
+    )
+    parser.add_argument(
+        "--daily-query-limit",
+        type=int,
+        help="按交易日轮询时的 TuShare limit（默认 6000）",
+    )
 
     args = parser.parse_args()
 
@@ -268,6 +357,13 @@ def main() -> None:
             incremental = {}
     else:
         incremental = normalize_incremental_dates(incremental)
+
+    daily_query_mode = determine_daily_query_mode(args, modules, modules_from_cli)
+    if daily_query_mode:
+        incremental["daily_query_mode"] = daily_query_mode
+        limit = determine_daily_query_limit(args, daily_query_mode, incremental)
+        if limit is not None and "daily_query_limit" not in incremental:
+            incremental["daily_query_limit"] = limit
 
     stock_news_sources = determine_stock_news_sources(args, modules, modules_from_cli, config)
     if stock_news_sources is not None:
