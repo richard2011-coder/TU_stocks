@@ -32,7 +32,7 @@ class DataStorage:
         partition_by: Optional[Sequence[str]] = None,
     ) -> None:
         if df is None or df.empty:
-            logger.info("No data for %s/%s; skipping storage", module, table)
+            logger.info("%s/%s 无数据，跳过写入", module, table)
             return
 
         if partition_by:
@@ -52,8 +52,13 @@ class DataStorage:
                     continue
                 key_tuple = keys if isinstance(keys, tuple) else (keys,)
                 file_stem = self._compose_file_stem(key_tuple)
-                raw_dir = self.raw_path / module / table
-                csv_dir = self.csv_path / module / table
+                # 避免 module/table 双重目录，当表名等于模块名时只用模块目录
+                if table == module:
+                    raw_dir = self.raw_path / module
+                    csv_dir = self.csv_path / module
+                else:
+                    raw_dir = self.raw_path / module / table
+                    csv_dir = self.csv_path / module / table
                 rows = self._store_dataframe(
                     raw_dir,
                     csv_dir,
@@ -66,13 +71,13 @@ class DataStorage:
                     total_rows += rows
                     partition_count += 1
             if partition_count:
-                logger.info(
-                    "Stored %s/%s with %d partitions (%d rows)",
-                    module,
-                    table,
-                    partition_count,
-                    total_rows,
-                )
+                    logger.info(
+                        "已写入 %s/%s ，分区数: %d，合计行数: %d",
+                        module,
+                        table,
+                        partition_count,
+                        total_rows,
+                    )
             return
 
         raw_dir = self.raw_path / module
@@ -87,7 +92,7 @@ class DataStorage:
             sort_by=sort_by,
         )
         if rows is not None:
-            logger.info("Stored %s/%s (%d rows)", module, table, rows)
+            logger.info("已写入 %s/%s，行数: %d", module, table, rows)
 
     def _store_dataframe(
         self,

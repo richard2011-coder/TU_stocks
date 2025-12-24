@@ -1,4 +1,0 @@
-pandas>=1.5
-tushare>=1.2
-pyarrow>=12
-

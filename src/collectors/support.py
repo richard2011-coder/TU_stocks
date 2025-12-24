@@ -1,4 +1,9 @@
-"""交易日历与宏观基准的支撑数据采集器。"""
+"""交易日历与宏观基准的支撑数据采集器。
+
+这是专用采集器，因为 support 模块同时使用多个 API：
+- trade_cal: 交易日历
+- index_daily: 指数日线
+"""
 
 from __future__ import annotations
 
@@ -8,6 +13,7 @@ from typing import Dict
 import pandas as pd
 
 from .base import BaseCollector
+from ..api.schemas import TRADE_CAL, INDEX_DAILY
 
 
 logger = logging.getLogger(__name__)

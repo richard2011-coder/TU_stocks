@@ -1,16 +1,23 @@
-"""行业与概念板块采集器。"""
+"""行业与概念板块采集器。
+
+这是专用采集器，因为板块数据需要：
+1. 按 L1/L2/L3 分别查询分类
+2. 遍历所有板块获取成员
+3. 申万日线有严格的限流要求
+"""
 
 from __future__ import annotations
 
 import logging
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence
 
 import pandas as pd
-import time
 
 from .base import BaseCollector
+from ..api.schemas import INDEX_CLASSIFY, INDEX_MEMBER_ALL, SW_DAILY
 from ..config import RAW_DATA_DIR
 
 

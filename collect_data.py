@@ -5,51 +5,50 @@ from __future__ import annotations
 import argparse
 import logging
 from datetime import datetime
-from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence
 
-from tu_stocks.collectors.news import STOCK_NEWS_SOURCE_CHOICES, STOCK_NEWS_SOURCE_CODES
-from tu_stocks.config import DEFAULT_CONFIG, Config, ensure_token
-from tu_stocks.logging_config import setup_logging
-from tu_stocks.pipeline import DataPipeline
-
-
-MODULE_CHOICES: Sequence[Tuple[str, str]] = (
-    ("stocks_list", "股票基础信息"),
-    ("stocks_daily_basic", "股票日度指标"),
-    ("stocks_daily_basic_v2", "股票日线行情（未复权）"),
-    ("stock_news", "个股新闻与快讯"),
-    ("macro_news", "宏观新闻"),
-    ("boards", "行业与概念板块"),
-    ("boards_daily", "行业指数日线"),
-    ("support", "交易日历与基准指数"),
+from src.api.registry import (
+    get_menu_items,
+    is_dateless,
+    is_switchable,
+    DEFAULT_MODULES,
+    DATELESS_MODULES,
+    SWITCHABLE_MODULES,
 )
+from src.api.schemas import NEWS_SOURCES, NEWS_SOURCE_CODES
+from src.config import DEFAULT_CONFIG, Config, ensure_token
+from src.logging_config import setup_logging
+from src.pipeline import DataPipeline
 
-DATELESS_MODULES = {"stocks_list", "boards"}
 
-DAILY_QUERY_MODE_CHOICES: Sequence[Tuple[str, str]] = (
+# 菜单项从 registry 获取
+MODULE_CHOICES = get_menu_items()
+
+# 查询模式选项
+QUERY_MODE_CHOICES: Sequence[tuple[str, str]] = (
     ("stock", "按公司轮询（逐个 ts_code 调用）"),
     ("date", "按交易日轮询（单日全市场提取）"),
 )
 
-DEFAULT_DAILY_QUERY_LIMIT = 6000
+DEFAULT_QUERY_LIMIT = 6000
 
-DAILY_QUERY_TARGET_MODULES = {"stocks_daily_basic", "stocks_daily_basic_v2"}
-
-
-STOCK_NEWS_SOURCE_CODES_SET = set(STOCK_NEWS_SOURCE_CODES)
-STOCK_NEWS_SOURCE_INDEX: Dict[int, str] = {
-    index: code for index, (code, _) in enumerate(STOCK_NEWS_SOURCE_CHOICES, start=1)
+# 新闻来源（包括 major_news）
+NEWS_SOURCE_CODES_SET = set(NEWS_SOURCE_CODES)
+NEWS_SOURCE_INDEX: Dict[int, str] = {
+    index: code for index, (code, _) in enumerate(NEWS_SOURCES, start=1)
 }
-STOCK_NEWS_SOURCE_MAP: Dict[str, str] = {code: name for code, name in STOCK_NEWS_SOURCE_CHOICES}
+NEWS_SOURCE_MAP: Dict[str, str] = {code: name for code, name in NEWS_SOURCES}
 
 
-def parse_modules(value: Optional[str]) -> Optional[Iterable[str]]:
+def parse_modules(value: Optional[str]) -> Optional[List[str]]:
+    """解析模块参数。"""
     if not value:
         return None
     return [item.strip() for item in value.split(",") if item.strip()]
 
 
 def build_incremental(args: argparse.Namespace) -> Dict[str, str]:
+    """从命令行参数构建增量参数。"""
     incremental: Dict[str, str] = {}
     if args.trade_date:
         incremental["trade_date"] = args.trade_date
@@ -65,6 +64,7 @@ def build_incremental(args: argparse.Namespace) -> Dict[str, str]:
 
 
 def normalize_incremental_dates(incremental: Dict[str, str]) -> Dict[str, str]:
+    """标准化日期参数。"""
     if "start_date" not in incremental and "trade_date" in incremental:
         incremental["start_date"] = incremental["trade_date"]
         incremental.setdefault("end_date", incremental["trade_date"])
@@ -85,22 +85,26 @@ def normalize_incremental_dates(incremental: Dict[str, str]) -> Dict[str, str]:
     return incremental
 
 
-def prompt_modules(default: Iterable[str]) -> List[str]:
+def prompt_modules(default: Sequence[str]) -> List[str]:
+    """交互式选择模块。"""
     default_list = list(default)
     print("请选择需要采集的模块（输入编号，逗号分隔；直接回车使用默认序列）:")
     for idx, (name, desc) in enumerate(MODULE_CHOICES, start=1):
         marker = "*" if name in default_list else " "
         print(f"  {idx}. [{marker}] {name:<18} - {desc}")
+    
     while True:
         raw = input("模块编号: ").strip()
         if not raw:
             return default_list
+        
         selections = [item.strip() for item in raw.split(",") if item.strip()]
         try:
             indices = {int(item) for item in selections}
         except ValueError:
             print("输入格式有误，请输入有效的数字编号，例如 1,2,4")
             continue
+        
         modules: List[str] = []
         for idx in sorted(indices):
             if 1 <= idx <= len(MODULE_CHOICES):
@@ -109,27 +113,24 @@ def prompt_modules(default: Iterable[str]) -> List[str]:
                 print(f"编号 {idx} 超出范围，请重试")
                 modules = []
                 break
+        
         if modules:
             return modules
 
 
-def prompt_daily_query_mode(default: str) -> str:
-    default_code = default or "stock"
-    print("请选择股票日线采集方式（输入编号或代码，直接回车使用默认）:")
+def prompt_query_mode(default: str) -> str:
+    """交互式选择查询模式。"""
+    default_code = default or "date"
+    print("请选择日线数据采集方式（输入编号或代码，直接回车使用默认）:")
     index_to_code = {}
-    for idx, (code, desc) in enumerate(DAILY_QUERY_MODE_CHOICES, start=1):
+    for idx, (code, desc) in enumerate(QUERY_MODE_CHOICES, start=1):
         marker = "*" if code == default_code else " "
         print(f"  {idx}. [{marker}] {code:<5} - {desc}")
         index_to_code[str(idx)] = code
 
     aliases = {
-        "stock": "stock",
-        "s": "stock",
-        "company": "stock",
-        "date": "date",
-        "d": "date",
-        "day": "date",
-        "trade": "date",
+        "stock": "stock", "s": "stock", "company": "stock",
+        "date": "date", "d": "date", "day": "date", "trade": "date",
     }
 
     while True:
@@ -143,47 +144,50 @@ def prompt_daily_query_mode(default: str) -> str:
         print("输入无效，请输入编号（1 或 2）或使用 stock/date。")
 
 
-def determine_daily_query_mode(
+def determine_query_mode(
     args: argparse.Namespace,
     modules: Sequence[str],
     modules_from_cli: bool,
 ) -> Optional[str]:
-    if DAILY_QUERY_TARGET_MODULES.isdisjoint(modules):
+    """确定查询模式。"""
+    if SWITCHABLE_MODULES.isdisjoint(modules):
         return None
 
-    cli_mode = getattr(args, "daily_query_mode", None)
+    cli_mode = getattr(args, "query_mode", None)
     if cli_mode:
         return cli_mode
 
     if modules_from_cli:
-        return "stock"
+        return "date"
 
-    return prompt_daily_query_mode("stock")
+    return prompt_query_mode("date")
 
 
-def determine_daily_query_limit(
+def determine_query_limit(
     args: argparse.Namespace,
     mode: Optional[str],
     incremental: Dict[str, object],
 ) -> Optional[int]:
+    """确定查询限制。"""
     if mode != "date":
         return None
 
-    existing = incremental.get("daily_query_limit")
+    existing = incremental.get("query_limit")
     if existing is not None:
         try:
             return int(existing)
         except (TypeError, ValueError):
-            incremental.pop("daily_query_limit", None)
+            incremental.pop("query_limit", None)
 
-    cli_limit = getattr(args, "daily_query_limit", None)
+    cli_limit = getattr(args, "query_limit", None)
     if cli_limit is not None:
         return cli_limit
 
-    return DEFAULT_DAILY_QUERY_LIMIT
+    return DEFAULT_QUERY_LIMIT
 
 
 def prompt_date(label: str, *, allow_empty: bool = False, default: Optional[str] = None) -> Optional[str]:
+    """交互式输入日期。"""
     while True:
         raw = input(f"请输入{label} (YYYYMMDD){'，可留空' if allow_empty else ''}: ").strip()
         if not raw:
@@ -200,6 +204,7 @@ def prompt_date(label: str, *, allow_empty: bool = False, default: Optional[str]
 
 
 def prompt_date_range() -> Dict[str, str]:
+    """交互式输入日期范围。"""
     today = datetime.now().strftime("%Y%m%d")
     start = prompt_date("开始日期", allow_empty=False)
     end = prompt_date("结束日期", allow_empty=True, default=today)
@@ -214,7 +219,8 @@ def prompt_date_range() -> Dict[str, str]:
     return result
 
 
-def _parse_stock_news_sources(raw: str) -> List[str]:
+def _parse_news_sources(raw: str) -> List[str]:
+    """解析新闻来源输入。"""
     tokens = [item.strip() for item in raw.split(",") if item.strip()]
     if not tokens:
         return []
@@ -225,14 +231,14 @@ def _parse_stock_news_sources(raw: str) -> List[str]:
     for token in tokens:
         lowered = token.lower()
         if lowered in {"0", "all", "*"}:
-            return list(STOCK_NEWS_SOURCE_CODES)
+            return list(NEWS_SOURCE_CODES)
 
         code: Optional[str]
         if token.isdigit():
             index = int(token)
-            code = STOCK_NEWS_SOURCE_INDEX.get(index)
+            code = NEWS_SOURCE_INDEX.get(index)
         else:
-            code = lowered if lowered in STOCK_NEWS_SOURCE_CODES_SET else None
+            code = lowered if lowered in NEWS_SOURCE_CODES_SET else None
 
         if code and code not in seen:
             selections.append(code)
@@ -241,19 +247,21 @@ def _parse_stock_news_sources(raw: str) -> List[str]:
     return selections
 
 
-def parse_stock_news_sources_argument(raw: Optional[str]) -> Optional[List[str]]:
+def parse_news_sources_argument(raw: Optional[str]) -> Optional[List[str]]:
+    """解析命令行新闻来源参数。"""
     if raw is None:
         return None
-    selections = _parse_stock_news_sources(raw)
+    selections = _parse_news_sources(raw)
     if not selections:
-        raise ValueError("未找到有效的快讯来源")
+        raise ValueError("未找到有效的新闻来源")
     return selections
 
 
-def prompt_stock_news_sources(default: Sequence[str]) -> List[str]:
+def prompt_news_sources(default: Sequence[str]) -> List[str]:
+    """交互式选择新闻来源。"""
     default_set = set(default)
-    print("请选择需要采集的快讯来源（输入编号或代码，逗号分隔；0 表示全部；直接回车使用默认）:")
-    for index, (code, desc) in enumerate(STOCK_NEWS_SOURCE_CHOICES, start=1):
+    print("请选择需要采集的新闻来源（输入编号或代码，逗号分隔；0 表示全部；直接回车使用默认）:")
+    for index, (code, desc) in enumerate(NEWS_SOURCES, start=1):
         marker = "*" if code in default_set else " "
         print(f"  {index:>2}. [{marker}] {code:<12} - {desc}")
 
@@ -261,51 +269,54 @@ def prompt_stock_news_sources(default: Sequence[str]) -> List[str]:
         raw = input("来源编号/代码: ").strip()
         if not raw:
             return list(default)
-        selections = _parse_stock_news_sources(raw)
+        selections = _parse_news_sources(raw)
         if selections:
             return selections
         print("输入无效，请重新选择。示例：1,3 或 sina,eastmoney，0 表示全部。")
 
 
-def _default_stock_news_sources(config: Config) -> List[str]:
-    module_cfg = config.modules.get("stock_news")
+def _default_news_sources(config: Config) -> List[str]:
+    """获取默认新闻来源。"""
+    module_cfg = config.modules.get("news")
     if module_cfg and module_cfg.params:
         raw_sources = module_cfg.params.get("sources")
         if isinstance(raw_sources, (list, tuple)):
-            selections = _parse_stock_news_sources(",".join(str(item) for item in raw_sources))
+            selections = _parse_news_sources(",".join(str(item) for item in raw_sources))
             if selections:
                 return selections
-    return list(STOCK_NEWS_SOURCE_CODES)
+    return list(NEWS_SOURCE_CODES)
 
 
-def determine_stock_news_sources(
+def determine_news_sources(
     args: argparse.Namespace,
     modules: Sequence[str],
     modules_from_cli: bool,
     config: Config,
 ) -> Optional[List[str]]:
-    if "stock_news" not in modules:
+    """确定新闻来源。"""
+    if "news" not in modules:
         return None
 
     try:
-        cli_sources = parse_stock_news_sources_argument(getattr(args, "stock_news_sources", None))
+        cli_sources = parse_news_sources_argument(getattr(args, "news_sources", None))
     except ValueError as exc:
-        print(f"--stock-news-sources 输入无效：{exc}，将使用默认来源。")
+        print(f"--news-sources 输入无效：{exc}，将使用默认来源。")
         cli_sources = None
 
     if cli_sources is not None:
         return cli_sources
 
-    default_sources = _default_stock_news_sources(config)
+    default_sources = _default_news_sources(config)
     if modules_from_cli:
         return default_sources
 
-    return prompt_stock_news_sources(default_sources)
+    return prompt_news_sources(default_sources)
 
 
 def main() -> None:
+    """主入口函数。"""
     parser = argparse.ArgumentParser(description="执行 TU Stocks 数据采集任务")
-    parser.add_argument("--modules", help="以逗号分隔的模块列表，例如 stocks,boards")
+    parser.add_argument("--modules", help="以逗号分隔的模块列表")
     parser.add_argument("--trade-date", dest="trade_date", help="指定交易日，格式 YYYYMMDD")
     parser.add_argument("--start-date", dest="start_date", help="起始日期，格式 YYYYMMDD")
     parser.add_argument("--end-date", dest="end_date", help="结束日期，格式 YYYYMMDD")
@@ -318,18 +329,28 @@ def main() -> None:
         help="日志级别",
     )
     parser.add_argument(
-        "--stock-news-sources",
-        help="指定快讯来源，逗号分隔，可用编号或代码，例如 1,3 或 sina,eastmoney，0 表示全部",
+        "--news-sources",
+        help="指定新闻来源，逗号分隔，可用编号或代码，0 表示全部（包括 major_news）",
     )
     parser.add_argument(
-        "--daily-query-mode",
-        choices=[choice for choice, _ in DAILY_QUERY_MODE_CHOICES],
-        help="股票日线类数据的采集模式：stock 表示按公司轮询，date 表示按交易日轮询",
+        "--query-mode",
+        choices=[choice for choice, _ in QUERY_MODE_CHOICES],
+        help="日线类数据的采集模式：stock 按公司轮询，date 按交易日轮询",
     )
     parser.add_argument(
-        "--daily-query-limit",
+        "--query-limit",
         type=int,
-        help="按交易日轮询时的 TuShare limit（默认 6000）",
+        help=f"按交易日轮询时的 limit（默认 {DEFAULT_QUERY_LIMIT}）",
+    )
+    parser.add_argument(
+        "--date-workers",
+        type=int,
+        help="按日查询的并发线程数（仅支持 BY_DATE 模块），默认 1",
+    )
+    parser.add_argument(
+        "--stock-workers",
+        type=int,
+        help="按股票查询的并发线程数（仅支持 BY_STOCK 模块），默认 1",
     )
 
     args = parser.parse_args()
@@ -343,12 +364,13 @@ def main() -> None:
     modules_raw = parse_modules(args.modules)
     modules_from_cli = modules_raw is not None
     if modules_raw is None:
-        modules = prompt_modules(config.default_modules)
+        modules = prompt_modules(DEFAULT_MODULES)
     else:
         modules = list(modules_raw)
 
     incremental = build_incremental(args)
-    needs_dates = any(mod not in DATELESS_MODULES for mod in modules)
+    needs_dates = any(not is_dateless(mod) for mod in modules)
+    
     if not incremental:
         if needs_dates:
             incremental = prompt_date_range()
@@ -358,20 +380,35 @@ def main() -> None:
     else:
         incremental = normalize_incremental_dates(incremental)
 
-    daily_query_mode = determine_daily_query_mode(args, modules, modules_from_cli)
-    if daily_query_mode:
-        incremental["daily_query_mode"] = daily_query_mode
-        limit = determine_daily_query_limit(args, daily_query_mode, incremental)
-        if limit is not None and "daily_query_limit" not in incremental:
-            incremental["daily_query_limit"] = limit
+    query_mode = determine_query_mode(args, modules, modules_from_cli)
+    if query_mode:
+        incremental["query_mode"] = query_mode
+        limit = determine_query_limit(args, query_mode, incremental)
+        if limit is not None and "query_limit" not in incremental:
+            incremental["query_limit"] = limit
 
-    stock_news_sources = determine_stock_news_sources(args, modules, modules_from_cli, config)
-    if stock_news_sources is not None:
-        incremental["stock_news_sources"] = stock_news_sources
+    # 并发配置：命令行参数 > 日包模块数（仅对默认日包）> 配置文件默认值
+    if getattr(args, "date_workers", None):
+        incremental["date_workers"] = max(1, int(args.date_workers))
+    elif set(modules) == set(DEFAULT_MODULES):
+        # 默认日包自动开启按日并发，线程数=默认模块数（覆盖配置文件）
+        incremental["date_workers"] = max(1, len(DEFAULT_MODULES))
+    else:
+        # 使用配置文件默认值
+        incremental["date_workers"] = config.workers.date_workers
+
+    if getattr(args, "stock_workers", None):
+        incremental["stock_workers"] = max(1, int(args.stock_workers))
+    else:
+        # 使用配置文件默认值
+        incremental["stock_workers"] = config.workers.stock_workers
+
+    news_sources = determine_news_sources(args, modules, modules_from_cli, config)
+    if news_sources is not None:
+        incremental["news_sources"] = news_sources
 
     pipeline.run(modules=modules, incremental=incremental)
 
 
 if __name__ == "__main__":
     main()
-
